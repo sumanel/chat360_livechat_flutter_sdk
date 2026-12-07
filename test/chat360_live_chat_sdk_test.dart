@@ -17,6 +17,7 @@ class _FakeWebView extends WebViewPlatform {
   late _FakeDelegate delegate;
   late void Function(PlatformWebViewPermissionRequest) permissionRequest;
   String? currentUrl;
+  late void Function(JavaScriptMessage) navMessage;
 
   @override
   PlatformWebViewController createPlatformWebViewController(
@@ -45,7 +46,8 @@ class _FakeController extends PlatformWebViewController {
       PlatformNavigationDelegate handler) async {}
   @override
   Future<void> addJavaScriptChannel(
-      JavaScriptChannelParams javaScriptChannelParams) async {}
+      JavaScriptChannelParams javaScriptChannelParams) async =>
+      log.navMessage = javaScriptChannelParams.onMessageReceived;
   @override
   Future<void> setOnPlatformPermissionRequest(
       void Function(PlatformWebViewPermissionRequest request)
@@ -389,8 +391,78 @@ void main() {
     expect(css, isNot(contains('.mantine-Header-root')));
     // The page's top padding is what keeps content below its header.
     expect(css, isNot(contains('.mantine-AppShell-main { padding: 0 ')));
-    expect(css, contains('.mantine-Navbar-root'));
-    expect(css, contains('.mantine-Burger-root'));
+    // The menu and sidebar are how the agent reaches other sections.
+    expect(css, isNot(contains('.mantine-Navbar-root')));
+    expect(css, isNot(contains('.mantine-Burger-root')));
+  });
+
+  testWidgets('any Chat360 page loads inside the app', (tester) async {
+    await showSignedIn(tester);
+
+    for (final url in [
+      'https://app.chat360.io/contacts',
+      'https://app.chat360.io/settings/profile?tab=1',
+      'https://app.chat360.io/',
+    ]) {
+      expect(await navigate(tester, url), NavigationDecision.navigate,
+          reason: url);
+    }
+    expect(launcher.launched, isEmpty);
+  });
+
+  testWidgets('other origins and Chat360 files still open outside the app',
+      (tester) async {
+    await showSignedIn(tester);
+    const urls = [
+      'https://evil.example/contacts',
+      'http://app.chat360.io/contacts',
+      'https://app.chat360.io/media/report.pdf',
+    ];
+
+    for (final url in urls) {
+      expect(await navigate(tester, url), NavigationDecision.prevent,
+          reason: url);
+    }
+    expect(launcher.launched, urls);
+  });
+
+  testWidgets('in-app route changes are not bounced to the inbox',
+      (tester) async {
+    await showSignedIn(tester);
+    webView.delegate.pageFinished(inbox);
+    await tester.pump();
+    webView.delegate.pageFinished(inbox);
+    await tester.pump();
+
+    final guard = webView.scripts
+        .singleWhere((s) => s.contains('__chat360RouteGuardInstalled'));
+    expect(guard, isNot(contains("replaceWith('/live-chats')")));
+  });
+
+  testWidgets('back from another section goes to the inbox, then exits',
+      (tester) async {
+    var exits = 0;
+    final auth = Chat360LiveAuth.withJWT(jwt('L1'),
+        httpClient: client, storage: _MemoryStore());
+    await tester.pumpWidget(MaterialApp(
+      home: Chat360LiveChatSDK(auth: auth, onExitRequested: () => exits++),
+    ));
+    await tester.pump();
+    webView.delegate.pageFinished(inbox);
+    await tester.pump();
+    webView.delegate.pageFinished(inbox);
+    await tester.pump();
+    webView.loaded.clear();
+
+    webView.navMessage(const JavaScriptMessage(message: 'other'));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(webView.loaded, [inbox]);
+    expect(exits, 0);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(exits, 1);
   });
 
   test('a notification without Room_Id is ignored', () async {

@@ -19,7 +19,7 @@ enum _Status {
   /// mid-flight through the sign-in/settle dance.
   loading,
 
-  /// Settled on `/live-chats` with its sidebar hidden — the normal state.
+  /// Settled on `/live-chats` after sign-in — the normal state.
   ready,
 
   /// [Chat360LiveAuth.tokens] was null when this widget needed them, or became
@@ -86,8 +86,8 @@ class Chat360LiveChatController {
 }
 
 /// Embeds the Chat360 business console (`app.chat360.io`) as an
-/// already-authenticated, mobile-shell view for an agent, locked to just
-/// the live-chats inbox and individual conversations.
+/// already-authenticated, mobile-shell view for an agent. It opens on the
+/// live-chats inbox, and the agent can go to any other console page.
 ///
 /// It does six things, in order:
 /// 1. Reads the current session from [auth] and, once loaded, writes its
@@ -99,17 +99,15 @@ class Chat360LiveChatController {
 ///    refresh silently before trying again; if [auth] has no session at
 ///    all, or a refresh can't recover one, the WebView never loads —
 ///    [signedOutBuilder] / [authErrorBuilder] show instead.
-/// 2. Keeps the console's header, and hides via CSS the sidebar hamburger,
-///    the responsive sidebar that otherwise reappears in landscape, and the
-///    desktop card styling and side and bottom padding around the page.
+/// 2. Keeps the console's header, menu and sidebar. On the inbox and
+///    conversation pages it hides, via CSS, the desktop card styling and
+///    side and bottom padding around the page.
 /// 3. Rewrites any navigation to `/live-chats/<id>` into `/chats/<id>` —
 ///    both real page loads and the in-app client-side route change that
 ///    happens when an agent taps a conversation.
-/// 4. Confines the WebView to `/live-chats` and `/chats/<id>` — any other
-///    in-app link (client-side or a real page load) bounces back to
-///    `/live-chats`; anything that isn't part of the console at all (an
-///    external site, a file attachment) is handed to the OS instead of
-///    loading inside the shell.
+/// 4. Keeps every page of the auth base URL's origin inside the WebView;
+///    anything else (another origin, a file attachment) is handed to the OS
+///    instead.
 /// 5. Gives the page microphone/camera access (for voice input and camera
 ///    attachments) only when it asks, and only while a page from the auth
 ///    base URL is showing. On Android the OS permission is requested at that
@@ -127,15 +125,14 @@ class Chat360LiveChatController {
 /// `getInitialMessage` listener, since this widget never touches Firebase
 /// itself.
 ///
-/// It also intercepts the host screen's back button/gesture: from an open
-/// conversation, back goes to the inbox; from the inbox, back calls
+/// It also intercepts the host screen's back button/gesture: from any page
+/// other than the inbox, back goes to the inbox; from the inbox, back calls
 /// [onExitRequested] if given, else pops the nearest [Navigator]. This is
 /// tracked internally rather than delegated to the WebView's own
 /// back/forward history, since that history also contains this widget's
-/// internal redirect churn and can otherwise land outside both allowed
-/// routes entirely. There's no back button *visible* unless [headerBuilder]
-/// (or the host's own surrounding UI) provides one — the system
-/// button/gesture is the only affordance by default.
+/// internal redirect churn. There's no back button *visible* unless
+/// [headerBuilder] (or the host's own surrounding UI) provides one — the
+/// system button/gesture is the only affordance by default.
 ///
 /// [loadingBuilder] covers the WebView until step 2 has actually finished,
 /// so the agent never sees the login-page flash or the intermediate
@@ -164,7 +161,7 @@ class Chat360LiveChatSDK extends StatefulWidget {
   final Chat360LiveChatController? controller;
 
   /// Shown in place of the WebView until it's actually settled on
-  /// `/live-chats` with its sidebar hidden. Covers the login-page flash and
+  /// `/live-chats`. Covers the login-page flash and
   /// the intermediate redirect the console does on its way there, so the
   /// agent never sees that churn. Defaults to a centered spinner on a
   /// plain white background; pass a builder to match the host app's own
@@ -192,14 +189,14 @@ class Chat360LiveChatSDK extends StatefulWidget {
   /// embeds it some other way (a tab, say) where popping the navigator
   /// isn't what "leaving" should mean.
   ///
-  /// From a conversation, back always goes to the inbox first regardless
+  /// From any other page, back always goes to the inbox first regardless
   /// of this callback — it only fires at the inbox root.
   final VoidCallback? onExitRequested;
 
   /// Builds a header shown above the WebView. Called with `isOnChatDetail`
   /// (true when a conversation is open, for a title/back-icon that should
   /// differ by state) and `onBack`, which does exactly what the system
-  /// back button/gesture does here: goes from a conversation to the
+  /// back button/gesture does here: goes from any other page to the
   /// inbox, or calls [onExitRequested] at the inbox root. Leave null (the
   /// default) for no header — e.g. when the host wraps this in its own
   /// `Scaffold`/`AppBar` instead. See [Chat360LiveChatHeader] for a
@@ -260,6 +257,9 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
   // internal redirect churn (the /login bounce, retry loads) — goBack()
   // through it can land outside the two allowed routes entirely.
   bool _isOnChatDetail = false;
+  // False while another console page is showing, so back returns to the
+  // inbox instead of leaving.
+  bool _isOnInbox = true;
   // Set by openConversation() when it's called before the WebView has
   // finished signing in (e.g. a notification tapped while the app was
   // still cold-starting) — applied once _status reaches ready.
@@ -285,6 +285,7 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
         'Chat360Nav',
         onMessageReceived: (message) {
           final isOnChatDetail = message.message == 'chat-detail';
+          _isOnInbox = message.message == 'live-chats';
           if (mounted && _isOnChatDetail != isOnChatDetail) {
             setState(() => _isOnChatDetail = isOnChatDetail);
           }
@@ -330,6 +331,7 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
       _pendingConversationId = roomId;
       return;
     }
+    _isOnInbox = false;
     if (mounted) setState(() => _isOnChatDetail = true);
     await _controller.loadRequest(Uri.parse('${_baseUrl}/chats/$roomId'));
   }
@@ -397,6 +399,7 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
     _hasVerifiedLiveChatsRoute = false;
     _hasAttemptedRefresh = false;
     _isOnChatDetail = false;
+    _isOnInbox = true;
     if (_status != _Status.loading) {
       setState(() => _status = _Status.loading);
     }
@@ -460,16 +463,15 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
     }
 
     final uri = Uri.tryParse(request.url);
-    if (uri != null && _isAllowedPath(uri)) {
+    if (uri != null && _isAllowedPage(uri)) {
       return NavigationDecision.navigate;
     }
 
     // Anything else reaching here is a real document navigation away from
-    // the two allowed routes — a stray in-app link, an external site, or a
-    // file attachment (on Android, a download surfaces to this same
-    // callback rather than a separate API). None of those should load
-    // inside this shell; hand them to the OS instead of just discarding
-    // them, so attachments/downloads still work.
+    // the console — an external site or a file attachment (on Android, a
+    // download surfaces to this same callback rather than a separate API).
+    // None of those should load inside this shell; hand them to the OS
+    // instead of just discarding them, so attachments/downloads still work.
     if (uri != null) {
       unawaited(_openExternally(uri));
     }
@@ -497,11 +499,21 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
         ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
-  bool _isAllowedPath(Uri uri) {
-    final baseHost = Uri.parse(_baseUrl).host;
-    if (uri.host != baseHost) return false;
-    return uri.path == _liveChatsPath || _chatDetailPath.hasMatch(uri.path);
+  static final _filePath = RegExp(
+    r'\.(pdf|docx?|xlsx?|pptx?|csv|txt|zip|png|jpe?g|gif|webp|mp3|mp4|ogg|wav)$',
+    caseSensitive: false,
+  );
+
+  bool _isConsoleOrigin(Uri uri) {
+    final base = Uri.parse(_baseUrl);
+    return uri.scheme == base.scheme &&
+        uri.host == base.host &&
+        uri.port == base.port;
   }
+
+  /// A console page, as opposed to another site or a downloadable file.
+  bool _isAllowedPage(Uri uri) =>
+      _isConsoleOrigin(uri) && !_filePath.hasMatch(uri.path);
 
   /// Turns `.../live-chats/<uuid>` into `.../chats/<uuid>`; returns null for
   /// any URL that doesn't match.
@@ -559,7 +571,9 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
         return;
       }
     }
-    _isOnChatDetail = _chatDetailPath.hasMatch(Uri.parse(url).path);
+    final path = Uri.parse(url).path;
+    _isOnChatDetail = _chatDetailPath.hasMatch(path);
+    _isOnInbox = path == _liveChatsPath;
     await _hideChromeForEmbed();
     await _disableViewportZoom();
     await _installClientSideRouteGuard();
@@ -599,14 +613,11 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
           style.id = 'chat360-mobile-shell-style';
           document.head.appendChild(style);
         }
-        // The console's header, including its profile/logout menu, stays
-        // visible. .mantine-Burger-root is Mantine v6's stable
-        // per-component class for the header's sidebar hamburger, hidden
-        // because the sidebar it opens is hidden too.
-        // .mantine-Navbar-root is the desktop sidebar (Layout.tsx) — it
-        // only reappears once the viewport crosses Mantine's "sm" width
-        // breakpoint, e.g. rotating the device to landscape, so it needs
-        // hiding unconditionally rather than relying on that breakpoint.
+        // The console's header, menu and sidebar stay visible. The rules
+        // below apply only while <html> has the chat360-chat-route class,
+        // which the route guard sets on the inbox and conversation pages.
+        // The side padding rule stops at Mantine's "sm" breakpoint, since
+        // from there the left padding is what makes room for the sidebar.
         // containers/Layout.tsx also wraps the page in a padded, rounded,
         // bordered Paper card designed for desktop, so that is stripped.
         // The top padding is left alone: it keeps content below the header.
@@ -626,10 +637,10 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
         // 16px so that never triggers, on top of the meta viewport fix in
         // _disableViewportZoom.
         style.textContent =
-          '.mantine-Burger-root, .mantine-Navbar-root { display: none !important; }' +
-          '.mantine-AppShell-main { padding-left: 0 !important; padding-right: 0 !important; padding-bottom: 0 !important; }' +
-          '.mantine-AppShell-main .mantine-Paper-root { border: none !important; box-shadow: none !important; border-radius: 0 !important; }' +
-          '.mantine-AppShell-main .mantine-Paper-root > .mantine-Flex-root > .mantine-Box-root { padding-left: 0 !important; padding-right: 0 !important; }' +
+          '@media (max-width: 47.99em) { .chat360-chat-route .mantine-AppShell-main { padding-left: 0 !important; padding-right: 0 !important; } }' +
+          '.chat360-chat-route .mantine-AppShell-main { padding-bottom: 0 !important; }' +
+          '.chat360-chat-route .mantine-AppShell-main .mantine-Paper-root { border: none !important; box-shadow: none !important; border-radius: 0 !important; }' +
+          '.chat360-chat-route .mantine-AppShell-main .mantine-Paper-root > .mantine-Flex-root > .mantine-Box-root { padding-left: 0 !important; padding-right: 0 !important; }' +
           'input, textarea, [contenteditable="true"] { font-size: 16px !important; }';
       })();
     ''');
@@ -658,15 +669,13 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
     ''');
   }
 
-  /// react-router navigates client-side (history.pushState) when an agent
-  /// taps a chat row or any other in-app link, so no real page load happens
-  /// and [_onNavigationRequest] never fires for it. This patches pushState
-  /// so any such navigation is corrected in place, without a full reload:
-  /// `/live-chats/<id>` becomes `/chats/<id>`, and anything other than
-  /// `/live-chats` or `/chats/<id>` bounces back to `/live-chats`. It also
-  /// reports the resulting page to the `Chat360Nav` JavaScript channel
+  /// react-router navigates client-side (history.pushState/replaceState)
+  /// when an agent taps a chat row or any other in-app link, so no real page
+  /// load happens and [_onNavigationRequest] never fires for it. This
+  /// patches both so `/live-chats/<id>` becomes `/chats/<id>` in place,
+  /// without a full reload. It also reports the resulting page to the `Chat360Nav` JavaScript channel
   /// (registered in initState) every time it settles, which is how
-  /// [_isOnChatDetail] stays accurate for a tap that never triggers
+  /// [_isOnChatDetail] and [_isOnInbox] stay accurate for a tap that never triggers
   /// [_onPageFinished] at all.
   ///
   /// This relies on react-router's history listening for native `popstate`
@@ -682,15 +691,20 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
         if (window.__chat360RouteGuardInstalled) return;
         window.__chat360RouteGuardInstalled = true;
 
+        var originalPushState = window.history.pushState;
+        var originalReplaceState = window.history.replaceState;
+
         var notify = function(path) {
           var isChatDetail = /^\\/chats\\/[0-9a-fA-F-]{36}\$/.test(path);
+          var isInbox = path === '/live-chats';
+          document.documentElement.classList.toggle('chat360-chat-route', isChatDetail || isInbox);
           if (window.Chat360Nav) {
-            window.Chat360Nav.postMessage(isChatDetail ? 'chat-detail' : 'live-chats');
+            window.Chat360Nav.postMessage(isChatDetail ? 'chat-detail' : isInbox ? 'live-chats' : 'other');
           }
         };
 
         var replaceWith = function(path) {
-          window.history.replaceState(window.history.state, '', path + window.location.search);
+          originalReplaceState.call(window.history, window.history.state, '', path + window.location.search);
           window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
         };
 
@@ -701,18 +715,15 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
             replaceWith('/chats/' + liveChatDetail[1]);
             return;
           }
-          var isChatDetail = /^\\/chats\\/[0-9a-fA-F-]{36}\$/.test(path);
-          var isLiveChatsRoot = path === '/live-chats';
-          if (!isChatDetail && !isLiveChatsRoot) {
-            replaceWith('/live-chats');
-            return;
-          }
           notify(path);
         };
 
-        var originalPushState = window.history.pushState;
         window.history.pushState = function() {
           originalPushState.apply(this, arguments);
+          fix();
+        };
+        window.history.replaceState = function() {
+          originalReplaceState.apply(this, arguments);
           fix();
         };
         window.addEventListener('popstate', fix);
@@ -814,21 +825,16 @@ class _Chat360LiveChatSDKState extends State<Chat360LiveChatSDK> {
 
   /// Handles "back", from wherever it came from — the system button/
   /// gesture (via [_onPopInvoked]) or a tap on [Chat360LiveChatSDK.headerBuilder]'s
-  /// own back icon. From an open conversation, goes to the inbox; at the
-  /// inbox itself, calls [Chat360LiveChatSDK.onExitRequested] if given,
-  /// else pops the nearest [Navigator].
+  /// own back icon. From any other page, goes to the inbox; at the inbox
+  /// itself, calls [Chat360LiveChatSDK.onExitRequested] if given, else pops
+  /// the nearest [Navigator].
   ///
   /// This deliberately doesn't use the WebView's own `canGoBack()`/
   /// `goBack()` — its native history also contains this widget's internal
-  /// redirect churn (the /login bounce, retry loads), so going back through
-  /// it can land outside the two allowed routes entirely (e.g. back at
-  /// `app.chat360.io`'s bare domain) instead of either of the two places an
-  /// agent can actually be. [_isOnChatDetail] is this widget's own
-  /// tracking of which of the two allowed pages is showing, so "back" only
-  /// ever goes to one of those two places, never anywhere the console's own
-  /// history happens to contain.
+  /// redirect churn (the /login bounce, retry loads).
   Future<void> _handleBack() async {
-    if (_isOnChatDetail) {
+    if (!_isOnInbox) {
+      _isOnInbox = true;
       setState(() => _isOnChatDetail = false);
       await _controller.loadRequest(Uri.parse('${_baseUrl}$_liveChatsPath'));
       return;

@@ -1,3 +1,10 @@
+## 0.0.8
+
+- **Changed**: the agent can go to any page of the console. Other pages no
+  longer bounce back to the inbox, and the sidebar and its menu button are
+  shown. Other sites and file links still open outside the app.
+- **Changed**: back from any page other than the inbox returns to the inbox.
+
 ## 0.0.7
 
 - **Changed**: the console's header, including its profile and logout menu,

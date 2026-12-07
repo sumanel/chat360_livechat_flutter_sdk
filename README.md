@@ -26,7 +26,7 @@ Once it's on pub.dev:
 
 ```yaml
 dependencies:
-  chat360_livechat_sdk: ^0.0.7
+  chat360_livechat_sdk: ^0.0.8
 ```
 
 Then:
@@ -305,8 +305,11 @@ it, voice recording fails on Android with no visible error at all.
 
 ### Back navigation and a header
 
-The system back button/gesture already works with no setup: from an open
-conversation it returns to the inbox, and from the inbox it pops the
+The agent can open any page of the console from its menu. Other sites and
+file links open outside the app.
+
+The system back button/gesture already works with no setup: from any other
+page it returns to the inbox, and from the inbox it pops the
 nearest `Navigator` — but there's no *visible* back button unless
 something provides one. If the host doesn't wrap this widget in its own
 `Scaffold`/`AppBar`, add one via `headerBuilder`:
